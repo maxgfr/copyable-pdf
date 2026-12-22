@@ -819,6 +819,36 @@ def fit_boxes(original, layer, original_update, layer_update):
     text.write_boxes(padded, layer_update)
 
 
+def check_jpegs(pdf, tmp):
+    """Name the pages holding a JPEG that stops before its end."""
+    import glob
+    import subprocess
+
+    from PIL import Image
+
+    # Only the compressed data is of interest, not the size of the picture.
+    Image.MAX_IMAGE_PIXELS = None
+    listed = subprocess.run(["pdfimages", "-list", pdf], capture_output=True).stdout
+    rows = [row.split() for row in listed.splitlines()[2:]]
+    for page in sorted({int(row[0]) for row in rows if row[8:9] == [b"jpeg"]}):
+        subprocess.run(["pdfimages", "-j", "-f", str(page), "-l", str(page), pdf,
+                        os.path.join(tmp, "image")], capture_output=True)
+        damaged = False
+        for path in glob.glob(os.path.join(glob.escape(tmp), "image-*")):
+            if path.endswith(".jpg"):
+                try:
+                    with Image.open(path) as im:
+                        # An eighth of the size: all the data is still read.
+                        im.draft(im.mode, (im.width // 8, im.height // 8))
+                        im.load()
+                except OSError as exc:
+                    # What Pillow cannot open at all is left to poppler to judge.
+                    damaged = damaged or "truncated" in str(exc) or "broken" in str(exc)
+            os.remove(path)
+        if damaged:
+            print(f"page {page}: a JPEG image is cut short")
+
+
 def restore_boxes(original, stamped, stamped_update):
     source = PageObjects(original)
     PageObjects(stamped).write_boxes(
@@ -829,6 +859,8 @@ def restore_boxes(original, stamped, stamped_update):
 if __name__ == "__main__":
     if sys.argv[1:2] == ["--fit-boxes"]:
         sys.exit(fit_boxes(*sys.argv[2:]))
+    if sys.argv[1:2] == ["--check-jpegs"]:
+        sys.exit(check_jpegs(*sys.argv[2:]))
     if sys.argv[1:2] == ["--restore-boxes"]:
         sys.exit(restore_boxes(*sys.argv[2:]))
     sys.exit(main())
@@ -1256,10 +1288,36 @@ if [ "$KEEP_TEMP" = true ]; then
 fi
 
 setup_engine
+ENGINE_HELPER="$TEMP_DIR/ocr.py"
+write_engine_helper "$ENGINE_HELPER"
 
 log_info "Step 1/3: Converting PDF to images ($DPI DPI)..."
 # -cropbox: read what a viewer shows, not the margins a CropBox hides.
-pdftoppm -cropbox "$INPUT_FILE" "$TEMP_DIR/page" -png -r "$DPI"
+pdftoppm -cropbox "$INPUT_FILE" "$TEMP_DIR/page" -png -r "$DPI" 2>"$TEMP_DIR/render.log" || {
+    cat "$TEMP_DIR/render.log" >&2
+    log_error "pdftoppm could not render '$INPUT_FILE'. Nothing was written."
+    exit 1
+}
+# A PDF holding JPEGs has them checked one by one: poppler leaves the end of a
+# truncated one blank without a word.
+: > "$TEMP_DIR/jpegs.log"
+if command -v pdfimages >/dev/null 2>&1; then
+    "$ENGINE_PY" "$ENGINE_HELPER" --check-jpegs "$INPUT_FILE" "$TEMP_DIR" >"$TEMP_DIR/jpegs.log"
+fi
+# Poppler exits 0 whatever it could not decode, and draws nothing there. Only
+# the messages about compressed data count: it complains about plenty that has
+# no effect on the page, such as "extraneous bytes" at the end of a JPEG.
+{ grep '^page ' "$TEMP_DIR/jpegs.log"
+  grep -iE 'flate stream|LZW stream|jpeg data|DCT|CCITTFax|JBIG2|JPX stream|codestream|bad image parameters|unknown filter|invalid width/height' \
+      "$TEMP_DIR/render.log" | grep -vE '^Syntax Warning|extraneous bytes' | sort -u
+} > "$TEMP_DIR/damaged.log" || true
+if [ -s "$TEMP_DIR/damaged.log" ]; then
+    log_error "'$INPUT_FILE' is damaged: part of its pages cannot be read. Nothing was written."
+    head -n 5 "$TEMP_DIR/damaged.log" | while read -r l; do log_error "  $l"; done
+    log_error "Scan or export the document again."
+    exit 1
+fi
+cat "$TEMP_DIR/render.log" >&2
 
 # List all generated page images
 PAGE_IMAGES=("$TEMP_DIR"/page-*.png)
@@ -1296,8 +1354,6 @@ track_progress() {
     done
 }
 
-ENGINE_HELPER="$TEMP_DIR/ocr.py"
-write_engine_helper "$ENGINE_HELPER"
 engine_args=(--dpi "$DPI" --models-dir "$ENGINE_MODELS_DIR")
 if [ "$PRESERVE" = true ]; then
     engine_args+=(--textonly)

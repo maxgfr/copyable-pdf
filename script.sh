@@ -844,7 +844,7 @@ while [[ $# -gt 0 ]]; do
             else
                 log_error "Unknown argument: $1"
                 print_usage
-                exit 1
+                exit 2
             fi
             ;;
     esac
@@ -901,7 +901,7 @@ fi
 # 3. Validation & Defaults
 if [ ! -f "$INPUT_FILE" ]; then
     log_error "Input file '$INPUT_FILE' does not exist."
-    exit 1
+    exit 2
 fi
 
 if [ -z "$OUTPUT_FILE" ]; then

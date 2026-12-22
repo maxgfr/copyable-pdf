@@ -378,6 +378,8 @@ jobs:
           cp input.pdf self.pdf
           set +e
           ./script.sh -l;                              [ $? -eq 2 ] || { echo "❌ missing -l value"; exit 1; }
+          ./script.sh -o x.pdf absent.pdf;             [ $? -eq 2 ] || { echo "❌ missing input"; exit 1; }
+          ./script.sh -o x.pdf input.pdf extra.pdf;    [ $? -eq 2 ] || { echo "❌ second input"; exit 1; }
           ./script.sh -d abc -o x.pdf input.pdf;       [ $? -eq 2 ] || { echo "❌ bad dpi"; exit 1; }
           ./script.sh -j 0 -o x.pdf input.pdf;         [ $? -eq 2 ] || { echo "❌ bad jobs"; exit 1; }
           ./script.sh -o nope/x.pdf input.pdf;         [ $? -eq 2 ] || { echo "❌ missing out dir"; exit 1; }

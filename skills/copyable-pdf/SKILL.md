@@ -44,7 +44,8 @@ Pick the options from the document and the request:
 | The original must stay untouched (archives, legal documents, anything kept) | `-p` / `--preserve` |
 | Print smaller than 5-6 pt | `-d 400` |
 | The user wants the text itself | `-t` (writes a `.txt` beside the PDF) |
-| Custom output path | `-o path/out.pdf` (the directory must exist) |
+| Custom output path | `-o path/out.pdf` (the directory must exist; a file already there is replaced) |
+| `input_ocr.pdf` or its `.txt` already exists | another name with `-o`, or `-f` once the user agrees to replace it |
 
 - Pages are turned upright automatically, upside down or sideways.
 - Without `--preserve` the PDF is rebuilt from 300 DPI renderings: photos stay
@@ -55,10 +56,12 @@ Pick the options from the document and the request:
 - Exit 0: the output is written. Check it with
   `pdftotext out.pdf - | head -40` and show the user a short sample.
 - Exit 2: bad options or input (missing file, not a PDF, output over the
-  input, an unknown option, a language no model reads), caught before any OCR.
-  Nothing is written.
-- Exit 1: a missing dependency, or a page failed OCR. The error names the page.
-  Nothing is written: the tool never returns a PDF with pages missing.
+  input, an unknown option, a language no model reads), or a default output
+  that already exists, caught before any OCR. Nothing is written.
+- Exit 1: a missing dependency, a page failed OCR, or the PDF is damaged. The
+  error says which. Nothing is written, and an earlier result is left alone: the
+  tool never returns a PDF with pages missing or half blank. For a damaged PDF,
+  ask the user for another copy or a new scan.
 - A warning about an existing text layer means the input was already
   searchable; see step 2 above.
 

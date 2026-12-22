@@ -105,8 +105,21 @@ the language, the DPI, the text sidecar and the output name in turn.
 3.  With `--preserve`, only the recognised text is kept and stamped onto the
     original file as an invisible layer, so nothing about the original changes.
 
-If a page fails to be recognised, the run stops and writes nothing, rather than
-handing back a document that is quietly missing pages.
+If a page fails to be recognised, or the PDF is damaged and part of a page
+cannot be read, the run stops and writes nothing, rather than handing back a
+document that is quietly missing something.
+
+### Existing files
+
+The source is never overwritten, whatever the options, not even through a link.
+Results are written aside and moved into place once complete, so a run that
+fails leaves an earlier result as it was.
+
+-   **A file you name with `-o` is replaced**, along with the `.txt` of that
+    earlier run, so the same command can be run again.
+-   **A file you did not name is not**: the default `input_ocr.pdf`, or a `.txt`
+    that has no PDF beside it. `copyable-pdf` asks first, and stops with exit
+    code 2 when nobody is there to answer. `--force` replaces without asking.
 
 ### Options
 
@@ -116,8 +129,9 @@ handing back a document that is quietly missing pages.
 | `-o, --output <path>` | Custom output file path | `input_ocr.pdf` |
 | `-d, --dpi <num>` | DPI resolution for OCR | `300` |
 | `-j, --jobs <num>` | Number of OCR processes working on pages at once | a third of the cores, up to 4 |
-| `-t, --text` | Generate an additional .txt file | `false` |
+| `-t, --text` | Also write the recognised text, as a .txt beside the PDF | `false` |
 | `-p, --preserve` | Keep the original pages, add an invisible text layer on top (needs `qpdf`) | `false` |
+| `-f, --force` | Replace existing files without asking | `false` |
 | `--install-engine` | Install the OCR engine and its models, then exit (`brew install` does this for you) | - |
 | `-k, --keep` | Keep temporary files (debug) | `false` |
 | `-v, --verbose` | Verbose output | `false` |

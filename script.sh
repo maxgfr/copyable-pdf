@@ -17,6 +17,7 @@ COLOR_SUPPORT=true
 GEN_TEXT=false
 PRESERVE=false
 INSTALL_ONLY=false
+FORCE=false
 # The OCR engine: PaddleOCR's PP-OCRv6 models, run by RapidOCR on ONNX Runtime.
 # Pinned: the helper below relies on this RapidOCR's results and model names.
 # OpenCV before 5.1 reads past the end of an A4 page when it shrinks it on Arm,
@@ -169,13 +170,14 @@ print_usage() {
     echo ""
     echo "Options:"
     echo "  -l, --lang <code>    Language code(s) (e.g., 'eng', 'fra', 'eng+fra', or 'en') (default: eng)"
-    echo "  -o, --output <path>  Custom output file path"
+    echo "  -o, --output <path>  Custom output file path; a file already there is replaced"
     echo "  -d, --dpi <num>      DPI resolution for OCR (default: 300)"
     echo "  -j, --jobs <num>     OCR processes working on pages at once (default: a third of the cores, up to 4)"
-    echo "  -t, --text           Generate an additional .txt file"
+    echo "  -t, --text           Also write the recognised text, as a .txt beside the PDF"
     echo "  -p, --preserve       Keep the original pages and add an invisible text"
     echo "                       layer on top (needs qpdf) instead of rebuilding"
     echo "                       the PDF from rasterised images"
+    echo "  -f, --force          Replace an existing input_ocr.pdf or .txt without asking"
     echo "      --install-engine Install the OCR engine and its models, then exit"
     echo "                       (Homebrew does this at install time)"
     echo "  -k, --keep           Keep temporary files (debug mode)"
@@ -847,6 +849,9 @@ require_value() {
 # 1. Parse Arguments
 INPUT_FILE=""
 OUTPUT_FILE=""
+# Naming the output with -o is agreeing to replace it; a default name is not.
+OUTPUT_NAMED=false
+INTERACTIVE=false
 DPI="$DEFAULT_DPI"
 # NOT `LANG`: that is the POSIX locale variable, and it is already exported in
 # almost every shell, so assigning a language code to it ships an invalid locale
@@ -866,6 +871,7 @@ while [[ $# -gt 0 ]]; do
         -o|--output)
             require_value "$key" "$#"
             OUTPUT_FILE="$2"
+            OUTPUT_NAMED=true
             shift; shift
             ;;
         -d|--dpi)
@@ -884,6 +890,10 @@ while [[ $# -gt 0 ]]; do
             ;;
         -p|--preserve)
             PRESERVE=true
+            shift
+            ;;
+        -f|--force)
+            FORCE=true
             shift
             ;;
         --install-engine)
@@ -951,6 +961,7 @@ fi
 
 # 2. Interactive Mode (if no input file)
 if [ -z "$INPUT_FILE" ]; then
+    INTERACTIVE=true
     print_banner
     log_info "Interactive Mode"
     
@@ -972,7 +983,8 @@ if [ -z "$INPUT_FILE" ]; then
     # function"). Under `set -e` that aborted the whole run, which is why
     # interactive mode never reached a conversion.
     default_out="$(basename "$INPUT_FILE" .pdf)_ocr.pdf"
-    OUTPUT_FILE=$(prompt_input "Output file" "$default_out")
+    OUTPUT_FILE=$(prompt_input "Output file" "$default_out") || true
+    OUTPUT_NAMED=false
 fi
 
 # 3. Validation & Defaults
@@ -994,27 +1006,73 @@ fi
 case "$OUTPUT_FILE" in
     */) log_error "Output path is a directory: $OUTPUT_FILE"; exit 2 ;;
 esac
-if [ -d "$OUTPUT_FILE" ]; then
-    log_error "Output path is a directory: $OUTPUT_FILE"
-    exit 2
-fi
 
-# Writing the OCR result over its own source destroys the original: the input
-# has already been rasterised into the temp directory by then, so there is
-# nothing left to recover from.
-if [ -e "$OUTPUT_FILE" ] && [ "$INPUT_FILE" -ef "$OUTPUT_FILE" ]; then
-    log_error "Output would overwrite the input: $OUTPUT_FILE"
-    exit 2
-fi
+# Where a path really leads. A symbolic link stays one: the file behind it is
+# what gets replaced.
+follow_links() {
+    local path="$1" link n=0
+    while [ -L "$path" ] && [ "$n" -lt 40 ]; do
+        link="$(readlink "$path")"
+        case "$link" in
+            /*) path="$link" ;;
+            *) path="$(dirname "$path")/$link" ;;
+        esac
+        n=$((n + 1))
+    done
+    printf '%s\n' "$path"
+}
 
-OUT_DIR="$(dirname "$OUTPUT_FILE")"
-if [ ! -d "$OUT_DIR" ]; then
-    log_error "Output directory does not exist: $OUT_DIR"
-    exit 2
-fi
-if [ ! -w "$OUT_DIR" ]; then
-    log_error "Output directory is not writable: $OUT_DIR"
-    exit 2
+# Refuse a path that cannot or must not be written: $1 as the user knows it, $2
+# where it leads.
+check_target() {
+    local dir
+    if [ -d "$2" ]; then
+        log_error "Output path is a directory: $1"
+        exit 2
+    fi
+    # Writing over the source destroys the original: it has already been
+    # rasterised into the temp directory by then, so there is nothing left to
+    # recover from. -ef sees through symbolic and hard links, and through
+    # another case on a disk that ignores it.
+    if [ -e "$2" ] && [ "$INPUT_FILE" -ef "$2" ]; then
+        log_error "Output would overwrite the input: $1"
+        exit 2
+    fi
+    if [ -e "$2" ] && { [ ! -f "$2" ] || [ ! -w "$2" ]; }; then
+        log_error "Output exists and cannot be replaced (read-only, or not a regular file): $1"
+        exit 2
+    fi
+    dir="$(dirname "$2")"
+    if [ ! -d "$dir" ]; then
+        log_error "Output directory does not exist: $dir"
+        exit 2
+    fi
+    if [ ! -w "$dir" ]; then
+        log_error "Output directory is not writable: $dir"
+        exit 2
+    fi
+}
+
+PDF_TARGET="$(follow_links "$OUTPUT_FILE")"
+check_target "$OUTPUT_FILE" "$PDF_TARGET"
+
+if [ "$GEN_TEXT" = true ]; then
+    # The sidecar stem, derived from the basename ONLY. `${OUTPUT_FILE%.*}`
+    # strips at the last dot anywhere in the path, so `-o out/v1.2/report` used
+    # to drop `out/v1.txt` beside the directory instead of inside it.
+    OUT_BASE="$(basename "$OUTPUT_FILE")"
+    TXT_FILE="$(dirname "$OUTPUT_FILE")/${OUT_BASE%.*}.txt"
+    TXT_TARGET="$(follow_links "$TXT_FILE")"
+    # Neither may exist yet, so their folders and names are compared; without
+    # case, which macOS disks ignore.
+    lower() { basename "$1" | tr '[:upper:]' '[:lower:]'; }
+    if [ "$PDF_TARGET" -ef "$TXT_TARGET" ] ||
+       { [ "$(dirname "$PDF_TARGET")" -ef "$(dirname "$TXT_TARGET")" ] &&
+         [ "$(lower "$PDF_TARGET")" = "$(lower "$TXT_TARGET")" ]; }; then
+        log_error "The PDF and its text would be the same file: $TXT_FILE"
+        exit 2
+    fi
+    check_target "$TXT_FILE" "$TXT_TARGET"
 fi
 
 case "$DPI" in
@@ -1040,6 +1098,31 @@ if [ -n "$JOBS" ]; then
         ''|*[!0-9]*) log_error "Jobs must be a positive integer (got '$JOBS')."; exit 2 ;;
         0) log_error "Jobs must be greater than 0."; exit 2 ;;
     esac
+fi
+
+# A file the user did not name is not replaced behind their back: two documents
+# called invoice.pdf both give invoice_ocr.pdf. Naming the PDF with -o agrees to
+# replace it, and the text of an earlier run with it.
+PDF_AGREED=$FORCE
+TXT_AGREED=$FORCE
+if [ "$OUTPUT_NAMED" = true ]; then
+    PDF_AGREED=true
+    if [ -e "$PDF_TARGET" ]; then TXT_AGREED=true; fi
+fi
+TAKEN=""
+if [ "$PDF_AGREED" = false ] && [ -e "$PDF_TARGET" ]; then TAKEN="$OUTPUT_FILE"; fi
+if [ "$GEN_TEXT" = true ] && [ "$TXT_AGREED" = false ] && [ -e "$TXT_TARGET" ]; then
+    TAKEN="${TAKEN:+$TAKEN and }$TXT_FILE"
+fi
+if [ -n "$TAKEN" ]; then
+    if { [ -t 0 ] || [ "$INTERACTIVE" = true ]; } && ask_yes_no "Replace the existing $TAKEN?"; then
+        PDF_AGREED=true
+        TXT_AGREED=true
+    else
+        log_error "Already exists: $TAKEN. Nothing was written."
+        log_error "Choose another name with -o, or replace with --force."
+        exit 2
+    fi
 fi
 
 if command -v nproc >/dev/null 2>&1; then
@@ -1143,10 +1226,16 @@ fi
 # 5. Execution
 
 TEMP_DIR=$(mktemp -d)
+# Results are written in full in a folder beside their destination, then moved
+# into place: a run that fails leaves the files that were there alone.
+PDF_STAGE=""
+TXT_STAGE=""
 # A spinner left running would keep drawing over the terminal after the script
 # has exited, so it is stopped on every way out.
 cleanup() {
     spinner_stop
+    if [ -n "$PDF_STAGE" ]; then rm -rf "$PDF_STAGE"; fi
+    if [ -n "$TXT_STAGE" ]; then rm -rf "$TXT_STAGE"; fi
     if [ "$KEEP_TEMP" = false ]; then
         rm -rf "$TEMP_DIR"
     fi
@@ -1278,7 +1367,9 @@ log_success "OCR Complete."
 
 # Under --preserve the merge produces the text layer, not the deliverable: the
 # original file is the deliverable, and it is stamped with this a moment later.
-MERGE_TARGET="$OUTPUT_FILE"
+PDF_STAGE="$(mktemp -d "$(dirname "$PDF_TARGET")/.copyable-pdf.XXXXXX")"
+STAGED_PDF="$PDF_STAGE/output.pdf"
+MERGE_TARGET="$STAGED_PDF"
 if [ "$PRESERVE" = true ]; then
     MERGE_TARGET="$TEMP_DIR/text-layer.pdf"
 fi
@@ -1332,34 +1423,54 @@ if [ "$PRESERVE" = true ]; then
         run_qpdf "$t/stamped.json" "${json[@]}" "$t/stamped.pdf" &&
         "$ENGINE_PY" "$ENGINE_HELPER" --restore-boxes "$t/original.json" "$t/stamped.json" \
             "$t/restore.json" 2>"$t/qpdf.err" &&
-        run_qpdf "$OUTPUT_FILE" "$t/stamped.pdf" --update-from-json="$t/restore.json"
+        run_qpdf "$STAGED_PDF" "$t/stamped.pdf" --update-from-json="$t/restore.json"
     }
     if [ "$FIT_BOXES" = true ]; then
         stamp_fitted || STAMP_FAILED=true
     else
-        run_qpdf "$OUTPUT_FILE" "$INPUT_FILE" --overlay "$MERGE_TARGET" -- || STAMP_FAILED=true
+        run_qpdf "$STAGED_PDF" "$INPUT_FILE" --overlay "$MERGE_TARGET" -- || STAMP_FAILED=true
     fi
     if [ "${STAMP_FAILED:-false}" = true ]; then
         log_error "qpdf could not stamp the text layer onto '$INPUT_FILE'."
         while read -r qline; do log_error "  $qline"; done < "$TEMP_DIR/qpdf.err"
-        rm -f "$OUTPUT_FILE"
         exit 1
     fi
 fi
 
-log_success "Original PDF merged to: $OUTPUT_FILE"
-
-# Post-processing opts
-# The sidecar stem, derived from the basename ONLY. `${OUTPUT_FILE%.*}` strips at
-# the last dot anywhere in the path, so `-o out/v1.2/report` used to drop
-# `out/v1.txt` beside the directory instead of inside it — silently, exit 0.
-OUT_BASE="$(basename "$OUTPUT_FILE")"
-OUT_STEM="$OUT_DIR/${OUT_BASE%.*}"
+# pdfunite says nothing when the disk fills up under it.
+if ! LC_ALL=C grep -aq '%%EOF' <(tail -c 1024 "$STAGED_PDF") ||
+   [ "$(pdfinfo "$STAGED_PDF" 2>/dev/null | tr -d '\0' | awk '/^Pages:/{print $2}')" != "$PAGE_COUNT" ]; then
+    log_error "The PDF could not be written in full (is the disk full?). Nothing was written."
+    exit 1
+fi
 
 if [ "$GEN_TEXT" = true ]; then
-    TXT_FILE="$OUT_STEM.txt"
     log_info "Generating text file..."
-    pdftotext "$OUTPUT_FILE" "$TXT_FILE"
+    TXT_STAGE="$(mktemp -d "$(dirname "$TXT_TARGET")/.copyable-pdf.XXXXXX")"
+    # From the recognised pages: a preserved original has text of its own, some
+    # of it hidden. Through cat, which reports a full disk; pdftotext does not.
+    if ! pdftotext "$MERGE_TARGET" - | cat > "$TXT_STAGE/output.txt"; then
+        log_error "The text could not be written in full (is the disk full?). Nothing was written."
+        exit 1
+    fi
+fi
+
+# $1: the finished file, $2: where it goes, $3: whether that may be replaced.
+publish() {
+    if [ -e "$2" ]; then
+        if [ "$3" = false ]; then
+            log_error "Another program wrote $2 in the meantime; it was left alone."
+            exit 1
+        fi
+        # Keep the permissions of the file being replaced.
+        chmod "$(stat -c %a "$2" 2>/dev/null || stat -f %Lp "$2")" "$1"
+    fi
+    mv -f "$1" "$2"
+}
+publish "$STAGED_PDF" "$PDF_TARGET" "$PDF_AGREED"
+log_success "Original PDF merged to: $OUTPUT_FILE"
+if [ "$GEN_TEXT" = true ]; then
+    publish "$TXT_STAGE/output.txt" "$TXT_TARGET" "$TXT_AGREED"
     log_success "Text saved to: $TXT_FILE"
 fi
 

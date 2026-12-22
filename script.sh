@@ -212,7 +212,13 @@ prompt_input() {
         printf "%b%s: %b" "$BOLD" "$prompt_text" "$NC" >&2
     fi
     
-    read -r user_val
+    # At the end of the input there is no answer to wait for. A last line
+    # without its newline still counts.
+    if ! read -r user_val && [ -z "$user_val" ]; then
+        echo "" >&2
+        echo "$default_val"
+        return 1
+    fi
     if [ -z "$user_val" ]; then
         echo "$default_val"
     else
@@ -966,15 +972,18 @@ if [ -z "$INPUT_FILE" ]; then
     log_info "Interactive Mode"
     
     while [ -z "$INPUT_FILE" ]; do
-        INPUT_FILE=$(prompt_input "Enter PDF path" "")
+        if ! INPUT_FILE=$(prompt_input "Enter PDF path" ""); then
+            log_error "No input file given."
+            exit 2
+        fi
         if [ ! -f "$INPUT_FILE" ]; then
             log_error "File not found: $INPUT_FILE"
             INPUT_FILE=""
         fi
     done
     
-    OCR_LANG=$(prompt_input "Language code(s) (e.g. eng or fra+eng)" "$DEFAULT_LANG")
-    DPI=$(prompt_input "DPI Resolution" "$DEFAULT_DPI")
+    OCR_LANG=$(prompt_input "Language code(s) (e.g. eng or fra+eng)" "$DEFAULT_LANG") || true
+    DPI=$(prompt_input "DPI Resolution" "$DEFAULT_DPI") || true
 
     if ask_yes_no "Generate text file (.txt)?"; then GEN_TEXT=true; fi
 

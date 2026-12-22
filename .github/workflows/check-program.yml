@@ -39,7 +39,11 @@ jobs:
         uses: astral-sh/setup-uv@v6
 
       - name: Lint
-        run: shellcheck -S warning script.sh
+        run: shellcheck -S warning script.sh tests/offline.sh
+
+      # Files, page boxes, damaged input: real tools, a stand-in for the models.
+      - name: Offline tests
+        run: tests/offline.sh
 
       - name: Find a font file the fixtures can be drawn with
         run: |
@@ -112,6 +116,8 @@ jobs:
         run: |
           # `local` outside a function aborted the run under `set -e`, so running
           # with no arguments never produced anything at all.
+          # The first run's file goes, or finding it here would prove nothing.
+          rm input_ocr.pdf
           printf 'input.pdf\n\n\nn\n\n' | ./script.sh
           test -f input_ocr.pdf
 
@@ -140,7 +146,11 @@ jobs:
           # The OCR language used to be stored in $LANG, which is the locale
           # variable and already exported — so "fra+eng" reached every child.
           grep -q 'OCR_LANG=' script.sh
-          ! grep -qE '^\s*LANG="?\$(DEFAULT_LANG|2)' script.sh
+          # `! grep` alone never fails a step: `set -e` ignores a negated command.
+          if grep -nE '^[[:space:]]*(export +)?LANG="?\$(DEFAULT_LANG|2)' script.sh; then
+            echo "❌ the locale is overwritten"
+            exit 1
+          fi
           echo "✅ \$LANG is not hijacked"
 
       - name: A failed page aborts the run, it does not ship a short PDF

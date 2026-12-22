@@ -812,7 +812,8 @@ def fit_boxes(original, layer, original_update, layer_update):
         for _ in range((source.inherited(page, "/Rotate") or 0) // 90 % 4):
             left, bottom, right, top = bottom, right, top, left
         x0, y0, x1, y1 = text.box(text_page, "/MediaBox")
-        sheets.append({"/MediaBox": media})
+        # The CropBox too, or the page keeps the one it inherits.
+        sheets.append({"/MediaBox": media, "/CropBox": media})
         padded.append({"/MediaBox": [x0 - left, y0 - bottom, x1 + right, y1 + top]})
     source.write_boxes(sheets, original_update)
     text.write_boxes(padded, layer_update)

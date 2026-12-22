@@ -216,7 +216,8 @@ metadata do not come back.
 
 `--preserve` avoids that: images, vectors, bookmarks, metadata and file size
 stay exactly as they were, with the recognised text selectable on top. It needs
-`qpdf`, and only when the flag is used.
+`qpdf`, and only when the flag is used (version 11 or newer for cropped or
+trimmed pages).
 
 ## License
 

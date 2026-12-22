@@ -350,6 +350,7 @@ Everything else goes to stderr, so stdout carries only that.
 import argparse
 import base64
 import contextlib
+import json
 import math
 import os
 import sys
@@ -744,7 +745,83 @@ def main():
     return status
 
 
+PAGE_BOXES = ("/MediaBox", "/CropBox", "/BleedBox", "/TrimBox", "/ArtBox")
+
+
+class PageObjects:
+    """The pages of a PDF, from its qpdf JSON."""
+
+    def __init__(self, path):
+        with open(path, encoding="utf-8") as f:
+            doc = json.load(f)
+        self.header, self.objects = doc["qpdf"]
+        self.refs = ["obj:" + p["object"] for p in doc["pages"]]
+        self.pages = [self.objects[ref]["value"] for ref in self.refs]
+
+    def resolve(self, value):
+        while isinstance(value, str) and value.endswith(" R"):
+            value = self.objects["obj:" + value]["value"]
+        return [self.resolve(v) for v in value] if isinstance(value, list) else value
+
+    def inherited(self, page, key):
+        while page is not None:
+            if key in page:
+                return self.resolve(page[key])
+            page = self.resolve(page.get("/Parent"))
+        return None
+
+    def box(self, page, key):
+        value = self.inherited(page, key)
+        if value is None:
+            return None
+        x0, y0, x1, y1 = value
+        return [min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1)]
+
+    def write_boxes(self, boxes, path):
+        """The update that gives each page these boxes and no other."""
+        update = {}
+        for ref, page, new in zip(self.refs, self.pages, boxes):
+            kept = {k: v for k, v in page.items() if k not in PAGE_BOXES}
+            update[ref] = {"value": {**kept, **new}}
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({"qpdf": [self.header, update]}, f)
+
+
+def fit_boxes(original, layer, original_update, layer_update):
+    """Give each original page its MediaBox alone, and each text page, which
+    covers the visible area only, the margins that make it the same size."""
+    source, text = PageObjects(original), PageObjects(layer)
+    sheets, padded = [], []
+    for page, text_page in zip(source.pages, text.pages):
+        media = source.box(page, "/MediaBox")
+        crop = source.box(page, "/CropBox") or media
+        seen = [max(media[0], crop[0]), max(media[1], crop[1]),
+                min(media[2], crop[2]), min(media[3], crop[3])]
+        if seen[0] >= seen[2] or seen[1] >= seen[3]:
+            seen = media
+        left, bottom = seen[0] - media[0], seen[1] - media[1]
+        right, top = media[2] - seen[2], media[3] - seen[3]
+        for _ in range((source.inherited(page, "/Rotate") or 0) // 90 % 4):
+            left, bottom, right, top = bottom, right, top, left
+        x0, y0, x1, y1 = text.box(text_page, "/MediaBox")
+        sheets.append({"/MediaBox": media})
+        padded.append({"/MediaBox": [x0 - left, y0 - bottom, x1 + right, y1 + top]})
+    source.write_boxes(sheets, original_update)
+    text.write_boxes(padded, layer_update)
+
+
+def restore_boxes(original, stamped, stamped_update):
+    source = PageObjects(original)
+    PageObjects(stamped).write_boxes(
+        [{k: source.resolve(page[k]) for k in PAGE_BOXES if k in page} for page in source.pages],
+        stamped_update)
+
+
 if __name__ == "__main__":
+    if sys.argv[1:2] == ["--fit-boxes"]:
+        sys.exit(fit_boxes(*sys.argv[2:]))
+    if sys.argv[1:2] == ["--restore-boxes"]:
+        sys.exit(restore_boxes(*sys.argv[2:]))
     sys.exit(main())
 ENGINE_HELPER_EOF
 }
@@ -1032,6 +1109,22 @@ if [ -n "$PDF_PAGES" ]; then
     log_info "Input has $PDF_PAGES page(s)."
 fi
 
+# qpdf places an overlay by the TrimBox and CropBox, and moves the page itself
+# when they differ from the MediaBox. Such pages take a detour when stamping,
+# through qpdf's JSON format, which came with qpdf 11.
+FIT_BOXES=false
+if [ "$PRESERVE" = true ] && pdfinfo -box -f 1 -l "${PDF_PAGES:-1}" "$INPUT_FILE" 2>/dev/null | tr -d '\0' | awk '
+        $3 == "MediaBox:" { media = $4 " " $5 " " $6 " " $7 }
+        ($3 == "CropBox:" || $3 == "TrimBox:") && $4 " " $5 " " $6 " " $7 != media { differ = 1 }
+        END { exit !differ }'; then
+    FIT_BOXES=true
+    QPDF_MAJOR="$(qpdf --version | awk 'NR == 1 { print int($3) }')"
+    if [ "${QPDF_MAJOR:-0}" -lt 11 ]; then
+        log_error "'$INPUT_FILE' has cropped or trimmed pages; --preserve needs qpdf 11 or newer for those."
+        exit 1
+    fi
+fi
+
 # A PDF that already has real text is about to have it thrown away: every page
 # is rasterised to PNG and re-recognised, so reliable embedded text is replaced
 # by OCR guesses and a small vector file balloons. Re-OCR is a legitimate thing
@@ -1066,7 +1159,8 @@ fi
 setup_engine
 
 log_info "Step 1/3: Converting PDF to images ($DPI DPI)..."
-pdftoppm "$INPUT_FILE" "$TEMP_DIR/page" -png -r "$DPI"
+# -cropbox: read what a viewer shows, not the margins a CropBox hides.
+pdftoppm -cropbox "$INPUT_FILE" "$TEMP_DIR/page" -png -r "$DPI"
 
 # List all generated page images
 PAGE_IMAGES=("$TEMP_DIR"/page-*.png)
@@ -1218,11 +1312,34 @@ if [ "$PRESERVE" = true ]; then
     # one ("reported number of objects is not one plus the highest object
     # number") while still producing a perfectly good file. Treat 0 and 3 as
     # success; anything else, or an empty result, is a real failure.
-    set +e
-    qpdf "$INPUT_FILE" --overlay "$MERGE_TARGET" -- "$OUTPUT_FILE" 2>"$TEMP_DIR/qpdf.err"
-    QPDF_RC=$?
-    set -e
-    if { [ "$QPDF_RC" -ne 0 ] && [ "$QPDF_RC" -ne 3 ]; } || [ ! -s "$OUTPUT_FILE" ]; then
+    run_qpdf() {
+        local target="$1" rc=0
+        shift
+        qpdf "$@" "$target" 2>"$TEMP_DIR/qpdf.err" || rc=$?
+        { [ "$rc" -eq 0 ] || [ "$rc" -eq 3 ]; } && [ -s "$target" ]
+    }
+    # Both files get plain pages of the same size for the time of the stamping,
+    # then the original gets its page boxes back.
+    stamp_fitted() {
+        local t="$TEMP_DIR" json=(--json=2 --json-key=pages --json-key=qpdf)
+        run_qpdf "$t/original.json" "${json[@]}" "$INPUT_FILE" &&
+        run_qpdf "$t/layer.json" "${json[@]}" "$MERGE_TARGET" &&
+        "$ENGINE_PY" "$ENGINE_HELPER" --fit-boxes "$t/original.json" "$t/layer.json" \
+            "$t/original-fit.json" "$t/layer-fit.json" 2>"$t/qpdf.err" &&
+        run_qpdf "$t/original-fit.pdf" "$INPUT_FILE" --update-from-json="$t/original-fit.json" &&
+        run_qpdf "$t/layer-fit.pdf" "$MERGE_TARGET" --update-from-json="$t/layer-fit.json" &&
+        run_qpdf "$t/stamped.pdf" "$t/original-fit.pdf" --overlay "$t/layer-fit.pdf" -- &&
+        run_qpdf "$t/stamped.json" "${json[@]}" "$t/stamped.pdf" &&
+        "$ENGINE_PY" "$ENGINE_HELPER" --restore-boxes "$t/original.json" "$t/stamped.json" \
+            "$t/restore.json" 2>"$t/qpdf.err" &&
+        run_qpdf "$OUTPUT_FILE" "$t/stamped.pdf" --update-from-json="$t/restore.json"
+    }
+    if [ "$FIT_BOXES" = true ]; then
+        stamp_fitted || STAMP_FAILED=true
+    else
+        run_qpdf "$OUTPUT_FILE" "$INPUT_FILE" --overlay "$MERGE_TARGET" -- || STAMP_FAILED=true
+    fi
+    if [ "${STAMP_FAILED:-false}" = true ]; then
         log_error "qpdf could not stamp the text layer onto '$INPUT_FILE'."
         while read -r qline; do log_error "  $qline"; done < "$TEMP_DIR/qpdf.err"
         rm -f "$OUTPUT_FILE"

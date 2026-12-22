@@ -371,6 +371,55 @@ jobs:
           [ "$pages" = "101" ] || { echo "❌ expected 101 pages, got $pages"; exit 1; }
           echo "✅ 101 pages survived the chunked merge"
 
+      - name: A cropped page stays cropped, with its text in place
+        run: |
+          # OCR read the whole sheet: the default output brought back the margins
+          # the CropBox hides, and under --preserve qpdf moved both the page and
+          # the text layer. A TrimBox alone had the same effect.
+          python3 - <<'PY'
+          def pdf(name, boxes):
+              text = b"BT /F1 24 Tf 60 420 Td (Visible words here) Tj 0 -380 Td (Hidden margin note) Tj ET"
+              objs = [b"<</Type/Catalog/Pages 2 0 R>>",
+                      # MediaBox is inherited on purpose.
+                      b"<</Type/Pages/Kids[3 0 R]/Count 1/MediaBox[0 0 500 600]>>",
+                      b"<</Type/Page/Parent 2 0 R" + boxes + b"/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>",
+                      b"<</Length %d>>stream\n%s\nendstream" % (len(text), text),
+                      b"<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>"]
+              out, at = b"%PDF-1.4\n", []
+              for n, obj in enumerate(objs, 1):
+                  at.append(len(out)); out += b"%d 0 obj%s endobj\n" % (n, obj)
+              xref = len(out)
+              out += b"xref\n0 6\n0000000000 65535 f \n" + b"".join(b"%010d 00000 n \n" % o for o in at)
+              open(name, "wb").write(out + b"trailer<</Size 6/Root 1 0 R>>startxref\n%d\n%%%%EOF\n" % xref)
+          pdf("cropped.pdf", b"/CropBox[20 300 420 560]")
+          pdf("trimmed.pdf", b"/TrimBox[20 300 420 560]")
+          pdf("rotated.pdf", b"/CropBox[20 300 420 560]/Rotate 90")
+          PY
+
+          ./script.sh -o cropped_ocr.pdf cropped.pdf
+          pdfinfo cropped_ocr.pdf | grep -q -E "^Page size: *400(\.[0-9]+)? x 260(\.[0-9]+)? " || { echo "❌ the hidden margins came back"; pdfinfo cropped_ocr.pdf; exit 1; }
+          pdftotext cropped_ocr.pdf - | grep -q "Visible words here" || { echo "❌ no OCR text"; exit 1; }
+          ! pdftotext cropped_ocr.pdf - | grep -q "Hidden" || { echo "❌ hidden text was read"; exit 1; }
+
+          for f in cropped trimmed rotated; do
+            ./script.sh -p -o "${f}_kept.pdf" "$f.pdf"
+            pdfinfo -box "$f.pdf" | grep "Box:" > want.txt
+            pdfinfo -box "${f}_kept.pdf" | grep "Box:" > got.txt
+            cmp want.txt got.txt || { echo "❌ $f: the page boxes changed"; diff want.txt got.txt; exit 1; }
+            pdftoppm -r 72 -png -singlefile "$f.pdf" want
+            pdftoppm -r 72 -png -singlefile "${f}_kept.pdf" got
+            cmp want.png got.png || { echo "❌ $f: the page looks different"; exit 1; }
+            # The word is there twice, printed and recognised: at the same place.
+            pdftotext -bbox "${f}_kept.pdf" - | python3 -c '
+          import re, sys
+          boxes = re.findall(r"<word xMin=\"([-\d.]+)\" yMin=\"([-\d.]+)\" xMax=\"([-\d.]+)\" yMax=\"([-\d.]+)\">Visible<", sys.stdin.read())
+          # Their centres: the two fonts do not have the same line height.
+          at = [((x0 + x1) / 2, (y0 + y1) / 2) for x0, y0, x1, y1 in (map(float, b) for b in boxes)]
+          assert len(at) == 2, at
+          assert max(abs(a - b) for a, b in zip(*at)) < 8, at' || { echo "❌ $f: the text layer is misplaced"; exit 1; }
+          done
+          echo "✅ crop, trim and rotation kept, text in place"
+
       - name: Bad input fails fast, before any OCR
         run: |
           mkdir -p outdir

@@ -168,7 +168,7 @@ without its 1 GB PaddlePaddle runtime, and several times faster on a CPU.
     interpreter, the downloaded packages and the models are all kept there,
     so even a rebuild downloads nothing again. Delete that folder to remove
     it.
--   **Reproducible**: `rapidocr` and `onnxruntime` are pinned, and their
+-   **Reproducible**: `rapidocr`, `onnxruntime` and OpenCV are pinned, and their
     dependencies resolved as PyPI stood on a fixed date, so every install
     gets the same tested versions and nothing published since. The models
     are checked against their SHA-256 when downloaded.

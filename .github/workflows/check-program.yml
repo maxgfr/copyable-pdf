@@ -302,6 +302,28 @@ jobs:
           test -x "$HOME/.cache/copyable-pdf/ocr-engine/venv/bin/python" || { echo "❌ engine not kept"; exit 1; }
           echo "✅ engine install kept"
 
+      - name: Shrinking a page does not read past its end
+        run: |
+          # OpenCV did on Arm, for every A4 page: the engine crashed whenever the
+          # memory that follows was not mapped. Here it never is.
+          cat > guard.py <<'PY'
+          import ctypes, mmap, sys
+          import cv2, numpy
+          w, h = map(int, sys.argv[1:])
+          size = w * h * 3
+          room = -(-size // mmap.PAGESIZE) * mmap.PAGESIZE
+          memory = mmap.mmap(-1, room + mmap.PAGESIZE)
+          start = ctypes.addressof(ctypes.c_char.from_buffer(memory))
+          assert ctypes.CDLL(None).mprotect(ctypes.c_void_p(start + room), mmap.PAGESIZE, 0) == 0
+          page = numpy.frombuffer(memory, numpy.uint8, size, room - size).reshape(h, w, 3)
+          cv2.resize(page, (w // 32 * 32, h // 32 * 32))
+          PY
+          for page in "1768 2500" "1932 2500" "2083 2500" "2500 1768"; do
+            "$HOME/.cache/copyable-pdf/ocr-engine/venv/bin/python" guard.py $page \
+              || { echo "❌ crashed on a page of $page pixels"; exit 1; }
+          done
+          echo "✅ no read past the page"
+
       - name: --install-engine prepares everything, as brew install does
         run: |
           # The formula points COPYABLE_PDF_HOME into its prefix and runs this

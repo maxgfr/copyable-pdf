@@ -19,12 +19,14 @@ PRESERVE=false
 INSTALL_ONLY=false
 # The OCR engine: PaddleOCR's PP-OCRv6 models, run by RapidOCR on ONNX Runtime.
 # Pinned: the helper below relies on this RapidOCR's results and model names.
-ENGINE_PACKAGES=(rapidocr==3.10.0 onnxruntime==1.31.0)
-# Their dependencies (OpenCV, NumPy, Pillow…) are resolved as PyPI stood on this
+# OpenCV before 5.1 reads past the end of an A4 page when it shrinks it on Arm,
+# and now and then crashes: https://github.com/opencv/opencv/pull/30486
+ENGINE_PACKAGES=(rapidocr==3.10.0 onnxruntime==1.31.0 opencv-python-headless==5.1.0.95)
+# Their dependencies (NumPy, Pillow…) are resolved as PyPI stood on this
 # date, so every install gets the same, already-tested versions, and a package
 # published after it, compromised or broken, can never be pulled in. Changing
 # either pin or the date is what makes an installed engine get rebuilt.
-ENGINE_RESOLVED_AT="2026-10-20T00:00:00Z"
+ENGINE_RESOLVED_AT="2026-11-20T00:00:00Z"
 # Where the engine lives between runs. The Homebrew formula points this inside
 # its own prefix (COPYABLE_PDF_HOME), where `brew install` has already put it.
 ENGINE_HOME="${COPYABLE_PDF_HOME:-${XDG_CACHE_HOME:-$HOME/.cache}/copyable-pdf}/ocr-engine"

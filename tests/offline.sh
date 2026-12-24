@@ -126,6 +126,14 @@ test_a_default_name_is_not_replaced() {
     [ ! -e invoice_ocr.pdf ] || fail "wrote the PDF alone"
 }
 
+# What a script does whose variable is not set: -o "$out".
+test_an_empty_output_name_agrees_to_nothing() {
+    cp "$WORK/pdf/plain.pdf" .
+    echo precious > plain_ocr.pdf; cp plain_ocr.pdf want
+    convert 2 -o "" plain.pdf
+    same plain_ocr.pdf want
+}
+
 test_a_named_output_is_replaced() {
     cp "$WORK/pdf/plain.pdf" .
     # What scripts do: the same command, again.

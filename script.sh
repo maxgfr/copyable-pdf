@@ -910,7 +910,8 @@ while [[ $# -gt 0 ]]; do
         -o|--output)
             require_value "$key" "$#"
             OUTPUT_FILE="$2"
-            OUTPUT_NAMED=true
+            # An empty one names nothing: the default name is used.
+            if [ -n "$2" ]; then OUTPUT_NAMED=true; fi
             shift; shift
             ;;
         -d|--dpi)

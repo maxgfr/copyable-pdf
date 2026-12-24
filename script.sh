@@ -1060,6 +1060,8 @@ fi
 # whole document had been OCR'd, as poppler's `I/O Error: Could not open file`.
 case "$OUTPUT_FILE" in
     */) log_error "Output path is a directory: $OUTPUT_FILE"; exit 2 ;;
+    # $(...) drops it, which names another file.
+    *$'\n') log_error "Output path ends with a line break."; exit 2 ;;
 esac
 
 # Where a path really leads. A symbolic link stays one: the file behind it is

@@ -171,6 +171,13 @@ test_a_file_that_appears_meanwhile_is_kept() {
     tidy
 }
 
+test_a_name_that_ends_with_a_line_break_is_refused() {
+    cp "$WORK/pdf/plain.pdf" .
+    echo precious > out.pdf; cp out.pdf want
+    convert 2 -o $'out.pdf\n' plain.pdf
+    same out.pdf want
+}
+
 test_interactive_mode_asks_before_replacing() {
     cp "$WORK/pdf/plain.pdf" .
     echo old > plain_ocr.pdf; cp plain_ocr.pdf want

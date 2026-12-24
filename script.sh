@@ -503,10 +503,15 @@ GLYPHLESS_FONT = base64.b64decode(
 )
 
 
-def tounicode_cmap():
+def tounicode_cmap(wide):
     # Identity: every 2-byte code is that UTF-16 code unit. bfrange blocks may
     # not cross a high byte, and a block holds at most 100 entries.
-    ranges = [b"<%02X00> <%02XFF> <%02X00>" % (h, h, h) for h in range(256)]
+    ranges = [b"<%02X00> <%02XFF> <%02X00>" % (h, h, h) for h in range(256)
+              if not 0xD8 <= h <= 0xDF]
+    # The codes left out are half characters. They stand for the page's
+    # characters that take two units, which readers do not put together.
+    ranges += [b"<%04X> <%04X> <%s>" % (code, code, char.encode("utf-16-be").hex().encode())
+               for char, code in wide.items()]
     blocks = []
     for i in range(0, len(ranges), 100):
         chunk = ranges[i:i + 100]
@@ -609,6 +614,11 @@ def write_page(img_path, out_path, lines, dpi, textonly, font, jpeg=False):
     if not textonly:
         ops.append(b"q %.2f 0 0 %.2f 0 0 cm /Im0 Do Q" % (pw, ph))
     ops.append(b"BT 3 Tr")
+    wide = {}  # characters beyond U+FFFF -> their code on this page
+
+    def code(char):
+        return ord(char) if ord(char) < 0x10000 else wide.setdefault(char, 0xD800 + len(wide))
+
     for text, poly, words in lines:
         if not text:
             continue
@@ -638,7 +648,7 @@ def write_page(img_path, out_path, lines, dpi, textonly, font, jpeg=False):
             # The glyphless font is 500 units wide per character; stretch each
             # piece so it spans the stretch of line it was read from.
             tz = 100.0 * width / (len(piece) * 0.5 * size)
-            hexed = piece.encode("utf-16-be").hex().upper().encode()
+            hexed = b"".join(b"%04X" % code(char) for char in piece)
             x, y = origin[0] + start * cos, origin[1] + start * sin
             ops.append(b"%.4f %.4f %.4f %.4f %.2f %.2f Tm /F0 %.2f Tf %.2f Tz <%s> Tj"
                        % (cos, sin, -sin, cos, x, y, size, tz, hexed))
@@ -662,7 +672,7 @@ def write_page(img_path, out_path, lines, dpi, textonly, font, jpeg=False):
     objs[7] = (b"<< /Type /FontDescriptor /FontName /GlyphLessFont /Flags 5"
                b" /FontBBox [0 0 500 1000] /ItalicAngle 0 /Ascent 1000 /Descent 0"
                b" /CapHeight 1000 /StemV 80%s >>" % ff)
-    objs[8] = stream(b"", tounicode_cmap())
+    objs[8] = stream(b"", tounicode_cmap(wide))
     if font:
         # Every character maps to glyph 1, the font's one (empty) glyph.
         objs[9] = stream(b"", b"\x00\x01" * 65536)

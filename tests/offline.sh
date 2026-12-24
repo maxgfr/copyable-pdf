@@ -208,6 +208,17 @@ test_preserve_stamps_the_document_it_read() {
     pdftotext out.pdf - | grep -q Visible || { pdftotext out.pdf -; fail "stamped another document"; }
 }
 
+test_every_character_can_be_copied() {
+    local word=$'\xf0\xa0\xae\xb7\xe9\x87\x8e\xf0\xa9\xb8\xbd A' # U+20BB7 U+91CE U+29E3D
+    cp "$WORK/pdf/plain.pdf" .
+    for option in --force --preserve; do
+        STUB_TEXT="$word" convert 0 "$option" -t -o out.pdf plain.pdf
+        grep -qF "$word" out.txt || { cat out.txt; fail "$option: not the text that was read"; }
+        # Letters of the kept page can fall in between.
+        pdftotext out.pdf - | grep -qF "${word:0:1}" || fail "$option: not the text of the PDF"
+    done
+}
+
 test_preserve_leaves_every_page_in_place() {
     local f
     for f in plain crop-page crop-parent crop-rotate-parent trim-page-crop-parent; do

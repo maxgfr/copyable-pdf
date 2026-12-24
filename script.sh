@@ -1287,6 +1287,13 @@ trap cleanup EXIT
 if [ "$KEEP_TEMP" = true ]; then
     log_info "Temporary files will be kept at: $TEMP_DIR"
 fi
+# The text is stamped onto the pages it was read from, whatever happens to the
+# file meanwhile: a scanner can write the next document under the same name.
+SOURCE="$INPUT_FILE"
+if [ "$PRESERVE" = true ]; then
+    SOURCE="$TEMP_DIR/source.pdf"
+    cp "$INPUT_FILE" "$SOURCE"
+fi
 
 setup_engine
 ENGINE_HELPER="$TEMP_DIR/ocr.py"
@@ -1294,7 +1301,7 @@ write_engine_helper "$ENGINE_HELPER"
 
 log_info "Step 1/3: Converting PDF to images ($DPI DPI)..."
 # -cropbox: read what a viewer shows, not the margins a CropBox hides.
-pdftoppm -cropbox "$INPUT_FILE" "$TEMP_DIR/page" -png -r "$DPI" 2>"$TEMP_DIR/render.log" || {
+pdftoppm -cropbox "$SOURCE" "$TEMP_DIR/page" -png -r "$DPI" 2>"$TEMP_DIR/render.log" || {
     cat "$TEMP_DIR/render.log" >&2
     log_error "pdftoppm could not render '$INPUT_FILE'. Nothing was written."
     exit 1
@@ -1303,7 +1310,7 @@ pdftoppm -cropbox "$INPUT_FILE" "$TEMP_DIR/page" -png -r "$DPI" 2>"$TEMP_DIR/ren
 # truncated one blank without a word.
 : > "$TEMP_DIR/jpegs.log"
 if command -v pdfimages >/dev/null 2>&1; then
-    "$ENGINE_PY" "$ENGINE_HELPER" --check-jpegs "$INPUT_FILE" "$TEMP_DIR" >"$TEMP_DIR/jpegs.log"
+    "$ENGINE_PY" "$ENGINE_HELPER" --check-jpegs "$SOURCE" "$TEMP_DIR" >"$TEMP_DIR/jpegs.log"
 fi
 # Poppler exits 0 whatever it could not decode, and draws nothing there. Only
 # the messages about compressed data count: it complains about plenty that has
@@ -1480,11 +1487,11 @@ if [ "$PRESERVE" = true ]; then
     # then the original gets its page boxes back.
     stamp_fitted() {
         local t="$TEMP_DIR" json=(--json=2 --json-key=pages --json-key=qpdf)
-        run_qpdf "$t/original.json" "${json[@]}" "$INPUT_FILE" &&
+        run_qpdf "$t/original.json" "${json[@]}" "$SOURCE" &&
         run_qpdf "$t/layer.json" "${json[@]}" "$MERGE_TARGET" &&
         "$ENGINE_PY" "$ENGINE_HELPER" --fit-boxes "$t/original.json" "$t/layer.json" \
             "$t/original-fit.json" "$t/layer-fit.json" 2>"$t/qpdf.err" &&
-        run_qpdf "$t/original-fit.pdf" "$INPUT_FILE" --update-from-json="$t/original-fit.json" &&
+        run_qpdf "$t/original-fit.pdf" "$SOURCE" --update-from-json="$t/original-fit.json" &&
         run_qpdf "$t/layer-fit.pdf" "$MERGE_TARGET" --update-from-json="$t/layer-fit.json" &&
         run_qpdf "$t/stamped.pdf" "$t/original-fit.pdf" --overlay "$t/layer-fit.pdf" -- &&
         run_qpdf "$t/stamped.json" "${json[@]}" "$t/stamped.pdf" &&
@@ -1495,7 +1502,7 @@ if [ "$PRESERVE" = true ]; then
     if [ "$FIT_BOXES" = true ]; then
         stamp_fitted || STAMP_FAILED=true
     else
-        run_qpdf "$STAGED_PDF" "$INPUT_FILE" --overlay "$MERGE_TARGET" -- || STAMP_FAILED=true
+        run_qpdf "$STAGED_PDF" "$SOURCE" --overlay "$MERGE_TARGET" -- || STAMP_FAILED=true
     fi
     if [ "${STAMP_FAILED:-false}" = true ]; then
         log_error "qpdf could not stamp the text layer onto '$INPUT_FILE'."

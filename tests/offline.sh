@@ -200,6 +200,14 @@ test_the_preserved_text_is_what_was_recognised() {
     [ "$(tr -d '\f\n' < out.txt)" = Recognised ] || { cat out.txt; fail "more than the recognised text"; }
 }
 
+# A scanner that always writes scan.pdf, during a long run.
+test_preserve_stamps_the_document_it_read() {
+    cp "$WORK/pdf/plain.pdf" scan.pdf
+    with_tool pdfunite "cp '$WORK/pdf/other.pdf' scan.pdf; exec \"\$REAL\" \"\$@\""
+    convert 0 -p -o out.pdf scan.pdf
+    pdftotext out.pdf - | grep -q Visible || { pdftotext out.pdf -; fail "stamped another document"; }
+}
+
 test_preserve_leaves_every_page_in_place() {
     local f
     for f in plain crop-page crop-parent crop-rotate-parent trim-page-crop-parent; do

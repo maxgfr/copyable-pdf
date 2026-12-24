@@ -49,6 +49,8 @@ BOX = b"[20 300 420 560]"
 text("crop-page.pdf", WORD + MARGIN, page=b"/CropBox" + BOX)
 text("crop-parent.pdf", WORD + MARGIN, pages=b"/CropBox" + BOX)
 text("crop-rotate-parent.pdf", WORD + MARGIN, pages=b"/CropBox" + BOX + b"/Rotate 90")
+text("unit-page.pdf", WORD, page=b"/UserUnit 2")
+text("unit-page-crop-parent.pdf", WORD + MARGIN, pages=b"/CropBox" + BOX, page=b"/UserUnit 2")
 text("trim-page-crop-parent.pdf", WORD + MARGIN, pages=b"/CropBox" + BOX,
      page=b"/TrimBox[40 320 400 540]")
 

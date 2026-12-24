@@ -824,7 +824,9 @@ def fit_boxes(original, layer, original_update, layer_update):
         x0, y0, x1, y1 = text.box(text_page, "/MediaBox")
         # The CropBox too, or the page keeps the one it inherits.
         sheets.append({"/MediaBox": media, "/CropBox": media})
-        padded.append({"/MediaBox": [x0 - left, y0 - bottom, x1 + right, y1 + top]})
+        # Of the same unit, or qpdf scales the text.
+        padded.append({"/MediaBox": [x0 - left, y0 - bottom, x1 + right, y1 + top],
+                       "/UserUnit": source.resolve(page.get("/UserUnit", 1))})
     source.write_boxes(sheets, original_update)
     text.write_boxes(padded, layer_update)
 
@@ -1254,9 +1256,15 @@ if [ "$PRESERVE" = true ] && pdfinfo -box -f 1 -l "${PDF_PAGES:-1}" "$INPUT_FILE
         ($3 == "CropBox:" || $3 == "TrimBox:") && $4 " " $5 " " $6 " " $7 != media { differ = 1 }
         END { exit !differ }'; then
     FIT_BOXES=true
+# It scales the text of a page that has a /UserUnit, too.
+elif [ "$PRESERVE" = true ] &&
+     { qpdf --object-streams=disable "$INPUT_FILE" - 2>/dev/null || true; } | grep -ac /UserUnit >/dev/null; then
+    FIT_BOXES=true
+fi
+if [ "$FIT_BOXES" = true ]; then
     QPDF_MAJOR="$(qpdf --version | awk 'NR == 1 { print int($3) }')"
     if [ "${QPDF_MAJOR:-0}" -lt 11 ]; then
-        log_error "'$INPUT_FILE' has cropped or trimmed pages; --preserve needs qpdf 11 or newer for those."
+        log_error "'$INPUT_FILE' has cropped, trimmed or scaled pages; --preserve needs qpdf 11 or newer for those."
         exit 1
     fi
 fi

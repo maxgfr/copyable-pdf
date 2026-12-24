@@ -221,7 +221,7 @@ test_every_character_can_be_copied() {
 
 test_preserve_leaves_every_page_in_place() {
     local f
-    for f in plain crop-page crop-parent crop-rotate-parent trim-page-crop-parent; do
+    for f in plain crop-page crop-parent crop-rotate-parent trim-page-crop-parent unit-page unit-page-crop-parent; do
         convert 0 -p -o "$f-kept.pdf" "$WORK/pdf/$f.pdf"
         pdfinfo -box "$WORK/pdf/$f.pdf" | grep -E "Box:|rot:" > want
         pdfinfo -box "$f-kept.pdf" | grep -E "Box:|rot:" > got

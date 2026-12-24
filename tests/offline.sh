@@ -171,6 +171,15 @@ test_a_file_that_appears_meanwhile_is_kept() {
     tidy
 }
 
+test_neither_file_is_written_when_one_cannot_be() {
+    cp "$WORK/pdf/plain.pdf" .
+    with_tool pdfunite 'echo mine > plain_ocr.txt; exec "$REAL" "$@"'
+    convert 1 -t plain.pdf
+    [ "$(cat plain_ocr.txt)" = mine ] || fail "text replaced"
+    [ ! -e plain_ocr.pdf ] || fail "wrote the PDF alone"
+    tidy
+}
+
 # The PDF of an earlier run says nothing about the file a link leads to.
 test_the_text_does_not_follow_a_link_unasked() {
     cp "$WORK/pdf/plain.pdf" .

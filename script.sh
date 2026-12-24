@@ -1550,22 +1550,28 @@ if [ "$GEN_TEXT" = true ]; then
     fi
 fi
 
-# $1: the finished file, $2: where it goes, $3: whether that may be replaced.
+# $1: where a result goes, $2: whether what is there may be replaced.
+check_free() {
+    if [ "$2" = false ] && [ -e "$1" ]; then
+        log_error "Another program wrote $1 in the meantime; it was left alone. Nothing was written."
+        exit 1
+    fi
+}
+# $1: the finished file, $2: where it goes.
 publish() {
     if [ -e "$2" ]; then
-        if [ "$3" = false ]; then
-            log_error "Another program wrote $2 in the meantime; it was left alone."
-            exit 1
-        fi
         # Keep the permissions of the file being replaced.
         chmod "$(stat -c %a "$2" 2>/dev/null || stat -f %Lp "$2")" "$1"
     fi
     mv -f "$1" "$2"
 }
-publish "$STAGED_PDF" "$PDF_TARGET" "$PDF_AGREED"
+# Both are checked before either is moved: a refusal leaves no PDF without its text.
+check_free "$PDF_TARGET" "$PDF_AGREED"
+if [ "$GEN_TEXT" = true ]; then check_free "$TXT_TARGET" "$TXT_AGREED"; fi
+publish "$STAGED_PDF" "$PDF_TARGET"
 log_success "Original PDF merged to: $OUTPUT_FILE"
 if [ "$GEN_TEXT" = true ]; then
-    publish "$TXT_STAGE/output.txt" "$TXT_TARGET" "$TXT_AGREED"
+    publish "$TXT_STAGE/output.txt" "$TXT_TARGET"
     log_success "Text saved to: $TXT_FILE"
 fi
 

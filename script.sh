@@ -1159,12 +1159,13 @@ fi
 
 # A file the user did not name is not replaced behind their back: two documents
 # called invoice.pdf both give invoice_ocr.pdf. Naming the PDF with -o agrees to
-# replace it, and the text of an earlier run with it.
+# replace it, and the text of an earlier run with it. No run leaves a link there:
+# what one leads to was never agreed to.
 PDF_AGREED=$FORCE
 TXT_AGREED=$FORCE
 if [ "$OUTPUT_NAMED" = true ]; then
     PDF_AGREED=true
-    if [ -e "$PDF_TARGET" ]; then TXT_AGREED=true; fi
+    if [ -e "$PDF_TARGET" ] && [ ! -L "$TXT_FILE" ]; then TXT_AGREED=true; fi
 fi
 TAKEN=""
 if [ "$PDF_AGREED" = false ] && [ -e "$PDF_TARGET" ]; then TAKEN="$OUTPUT_FILE"; fi

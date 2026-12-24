@@ -171,6 +171,18 @@ test_a_file_that_appears_meanwhile_is_kept() {
     tidy
 }
 
+# The PDF of an earlier run says nothing about the file a link leads to.
+test_the_text_does_not_follow_a_link_unasked() {
+    cp "$WORK/pdf/plain.pdf" .
+    echo old > out.pdf
+    echo notes > notes.txt; cp notes.txt want
+    ln -s notes.txt out.txt
+    convert 2 -t -o out.pdf plain.pdf
+    same notes.txt want
+    convert 0 -f -t -o out.pdf plain.pdf
+    grep -q Recognised notes.txt || fail "--force did not replace it"
+}
+
 test_a_name_that_ends_with_a_line_break_is_refused() {
     cp "$WORK/pdf/plain.pdf" .
     echo precious > out.pdf; cp out.pdf want
